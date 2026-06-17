@@ -96,6 +96,27 @@ body { font-family: 'Inter', -apple-system, sans-serif; background: #f5f5f3; col
 .cal-item-remove { opacity: 0; font-size: 9px; cursor: pointer; color: #bbb; flex-shrink: 0; margin-left: 1px; }
 .cal-item:hover .cal-item-remove { opacity: 1; }
 
+
+/* TOOLTIP */
+.content-item { position: relative; }
+.item-tooltip { display: none; position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); background: #1a1a1a; color: #fff; font-size: 12px; font-weight: 500; padding: 6px 10px; border-radius: 8px; white-space: nowrap; z-index: 100; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+.item-tooltip::before { content: ''; position: absolute; left: 50%; top: 100%; transform: translateX(-50%); border: 5px solid transparent; border-top-color: #1a1a1a; }
+.content-item:hover .item-tooltip { display: block; }
+
+/* NOTE POPUP */
+.note-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.15); z-index: 200; align-items: center; justify-content: center; }
+.note-overlay.open { display: flex; }
+.note-popup { background: #fff; border-radius: 16px; padding: 20px; width: 320px; box-shadow: 0 12px 40px rgba(0,0,0,0.12); display: flex; flex-direction: column; gap: 12px; }
+.note-popup-title { font-size: 14px; font-weight: 700; color: #1a1a1a; }
+.note-popup-fmt { font-size: 11px; color: #aaa; font-weight: 600; text-transform: uppercase; margin-top: -8px; }
+.note-popup textarea { width: 100%; background: #f7f7f7; border: 1px solid #ebebeb; border-radius: 10px; padding: 10px 12px; font-size: 13px; font-family: inherit; color: #1a1a1a; resize: none; outline: none; height: 90px; }
+.note-popup textarea:focus { border-color: #ccc; background: #fff; }
+.note-popup textarea::placeholder { color: #bbb; }
+.note-popup-btns { display: flex; gap: 8px; justify-content: flex-end; }
+.note-cancel { background: #f5f5f3; border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer; font-family: inherit; color: #888; }
+.note-save { background: #1a1a1a; border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer; font-family: inherit; color: #fff; }
+.item-note-dot { width: 5px; height: 5px; border-radius: 50%; background: #1a1a1a; flex-shrink: 0; }
+
 /* STATUS POPUP */
 .status-popup { position: fixed; background: #fff; border: 1px solid #ebebeb; border-radius: 12px; padding: 5px; z-index: 1000; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 8px 30px rgba(0,0,0,0.1); }
 .status-option { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 500; color: #333; white-space: nowrap; transition: background 0.1s; }
@@ -248,6 +269,42 @@ function removeFromCal(dateKey, idx) {
   save(); renderSidebar(); renderCalendar();
 }
 
+
+let noteTarget = null; // { source: 'sidebar'|'cal', id, dateKey, idx }
+
+function openNote(e, source, item, dateKey, idx) {
+  e.stopPropagation();
+  noteTarget = { source, item, dateKey, idx };
+  document.getElementById('noteTitle').textContent = item.name;
+  document.getElementById('noteFmt').textContent = item.format.toUpperCase();
+  document.getElementById('noteText').value = item.note || '';
+  document.getElementById('noteOverlay').classList.add('open');
+  setTimeout(() => document.getElementById('noteText').focus(), 50);
+}
+
+function closeNote() {
+  document.getElementById('noteOverlay').classList.remove('open');
+  noteTarget = null;
+}
+
+function saveNote() {
+  if (!noteTarget) return;
+  const text = document.getElementById('noteText').value.trim();
+  if (noteTarget.source === 'sidebar') {
+    const item = items.find(i => i.id === noteTarget.item.id);
+    if (item) item.note = text;
+  } else {
+    if (calendar[noteTarget.dateKey] && calendar[noteTarget.dateKey][noteTarget.idx]) {
+      calendar[noteTarget.dateKey][noteTarget.idx].note = text;
+    }
+  }
+  save(); closeNote(); renderSidebar(); renderCalendar();
+}
+
+document.getElementById('noteOverlay').addEventListener('click', function(e) {
+  if (e.target === this) closeNote();
+});
+
 function renderSidebar() {
   const list = document.getElementById('itemsList');
   list.innerHTML = '';
@@ -263,13 +320,16 @@ function renderSidebar() {
         <div class="item-name">${item.name}</div>
         <div class="item-fmt">${item.format}</div>
       </div>
+      ${item.note ? '<div class="item-note-dot" title="'+item.note+'"></div>' : ''}
       <span class="item-status-pill" style="background:${status.color}20; color:${status.color}; border: 1px solid ${status.color}40">${status.label}</span>
       <span class="item-del">✕</span>
+      <div class="item-tooltip">${item.name}${item.note ? '<br><span style=\"color:#aaa;font-size:11px\">' + item.note + '</span>' : ''}</div>
     `;
     el.querySelector('.item-status-pill').addEventListener('click', e => {
       showStatusPopup(e, item.status, key => { item.status = key; save(); renderSidebar(); });
     });
     el.querySelector('.item-del').addEventListener('click', () => deleteItem(item.id));
+    el.addEventListener('click', e => { if (!e.target.closest('.item-status-pill') && !e.target.closest('.item-del')) openNote(e, 'sidebar', item); });
     el.addEventListener('dragstart', e => { dragging = {source:'sidebar', item}; e.dataTransfer.effectAllowed='move'; });
     el.addEventListener('dragend', () => { dragging = null; });
     list.appendChild(el);
@@ -327,10 +387,12 @@ function renderCalendar() {
         ciEl.className = `cal-item cal-item-${ci.format}`;
         ciEl.draggable = true;
         ciEl.innerHTML = `
-          <span class="cal-item-text">${ci.name}</span>
+          <span class="cal-item-text" title="${ci.name}">${ci.name}</span>
+          ${ci.note ? '<div style=\"width:5px;height:5px;border-radius:50%;background:#1a1a1a;flex-shrink:0\" title=\"'+ci.note+'\"></div>' : ''}
           <span class="cal-status-pill" style="background:${status.color}20; color:${status.color}; border: 1px solid ${status.color}40">${status.label}</span>
           <span class="cal-item-remove">✕</span>
         `;
+        ciEl.addEventListener('click', e => { if (!e.target.closest('.cal-status-pill') && !e.target.closest('.cal-item-remove')) openNote(e, 'cal', ci, dateKey, dayEntries.indexOf(ci)); });
         ciEl.querySelector('.cal-status-pill').addEventListener('click', e => {
           showStatusPopup(e, ci.status, key => {
             calendar[dateKey][idx].status = key;
@@ -372,5 +434,17 @@ function renderCalendar() {
 renderSidebar();
 renderCalendar();
 </script>
+
+<div class="note-overlay" id="noteOverlay">
+  <div class="note-popup">
+    <div class="note-popup-title" id="noteTitle"></div>
+    <div class="note-popup-fmt" id="noteFmt"></div>
+    <textarea id="noteText" placeholder="Přidej poznámku… (např. chybí captions, zkontrolovat hudbu…)"></textarea>
+    <div class="note-popup-btns">
+      <button class="note-cancel" onclick="closeNote()">Zrušit</button>
+      <button class="note-save" onclick="saveNote()">Uložit</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>
